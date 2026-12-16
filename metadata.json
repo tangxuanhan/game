@@ -1,0 +1,6 @@
+{
+  "name": "Frontline Doctrine",
+  "description": "Modern tactical infantry RTS inspired by Rusted Warfare, featuring cover, suppression, morale, flanking, skirmish vs. AI, and historical operations.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
