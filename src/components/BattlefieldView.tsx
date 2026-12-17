@@ -90,6 +90,9 @@ export const BattlefieldView: React.FC<BattlefieldViewProps> = ({
   } | null>(null);
   const middleDragRef = useRef<{ lastX: number; lastY: number } | null>(null);
   const hoverWorldRef = useRef<Vec2 | null>(null);
+  const mouseScreenRef = useRef<{ x: number; y: number } | null>(null);
+  const shakeAmpRef = useRef(0);
+  const seenBlastIdsRef = useRef<Set<string>>(new Set());
 
   // Touch gesture state
   const [touchBoxMode, setTouchBoxMode] = useState(false);
@@ -167,6 +170,8 @@ export const BattlefieldView: React.FC<BattlefieldViewProps> = ({
     );
     cameraRef.current = { ...initialCam };
     camTargetRef.current = { ...initialCam };
+    shakeAmpRef.current = 0;
+    seenBlastIdsRef.current.clear();
     setPaused(false);
     pausedRef.current = false;
     setRunKey((k) => k + 1);
@@ -399,7 +404,7 @@ export const BattlefieldView: React.FC<BattlefieldViewProps> = ({
       camTarget.y = clampedTarget.y;
       camTarget.zoom = clampedTarget.zoom;
 
-      const camLerp = 1 - Math.exp(-16 * dt);
+      const camLerp = 1 - Math.exp(-18 * dt);
       cam.x += (camTarget.x - cam.x) * camLerp;
       cam.y += (camTarget.y - cam.y) * camLerp;
       cam.zoom += (camTarget.zoom - cam.zoom) * camLerp;
@@ -407,6 +412,13 @@ export const BattlefieldView: React.FC<BattlefieldViewProps> = ({
       cam.x = clampedCam.x;
       cam.y = clampedCam.y;
       cam.zoom = clampedCam.zoom;
+
+      if (mouseScreenRef.current) {
+        hoverWorldRef.current = {
+          x: (mouseScreenRef.current.x - vw / 2) / cam.zoom + cam.x,
+          y: (mouseScreenRef.current.y - vh / 2) / cam.zoom + cam.y,
+        };
+      }
 
       if (!pausedRef.current && st.outcome === 'ONGOING') {
         const steps = speedRef.current;
@@ -420,6 +432,43 @@ export const BattlefieldView: React.FC<BattlefieldViewProps> = ({
         }
       }
 
+      // Tactile damped camera shake for nearby heavy detonations
+      for (const exp of st.explosions) {
+        if (exp.age < 0.14 && exp.radius >= 34 && !seenBlastIdsRef.current.has(exp.id)) {
+          seenBlastIdsRef.current.add(exp.id);
+          if (exp.kind !== 'SMOKE_POP' && isPointVisibleToFriendly(st, exp.x, exp.y)) {
+            const dCam = Math.hypot(exp.x - cam.x, exp.y - cam.y);
+            const maxDist = Math.max(vw, vh) / cam.zoom;
+            if (dCam < maxDist) {
+              const falloff = 1 - dCam / maxDist;
+              const impulse = (exp.radius >= 58 ? 4.4 : 2.5) * falloff;
+              shakeAmpRef.current = Math.min(6.2, shakeAmpRef.current + impulse);
+            }
+          }
+        }
+      }
+      if (seenBlastIdsRef.current.size > 160) {
+        const activeIds = new Set(st.explosions.map((e) => e.id));
+        seenBlastIdsRef.current = activeIds;
+      }
+      shakeAmpRef.current *= Math.exp(-13 * dt);
+      if (shakeAmpRef.current < 0.05) shakeAmpRef.current = 0;
+
+      const shakeWorld = shakeAmpRef.current / Math.max(0.5, cam.zoom);
+      const renderCam =
+        shakeAmpRef.current > 0
+          ? clampCamToBounds(
+              {
+                x: cam.x + Math.sin(now * 0.047) * shakeWorld,
+                y: cam.y + Math.cos(now * 0.053) * shakeWorld,
+                zoom: cam.zoom,
+              },
+              st,
+              vw,
+              vh
+            )
+          : cam;
+
       const canvas = canvasRef.current;
       if (canvas) {
         const ctx = canvas.getContext('2d');
@@ -431,7 +480,7 @@ export const BattlefieldView: React.FC<BattlefieldViewProps> = ({
             vw,
             vh,
             st,
-            cam,
+            renderCam,
             selectionBoxRef.current,
             hoverWorldRef.current,
             {
@@ -598,6 +647,7 @@ export const BattlefieldView: React.FC<BattlefieldViewProps> = ({
     const rect = e.currentTarget.getBoundingClientRect();
     const sx = e.clientX - rect.left;
     const sy = e.clientY - rect.top;
+    mouseScreenRef.current = { x: sx, y: sy };
     hoverWorldRef.current = screenToWorld(sx, sy);
 
     if (middleDragRef.current) {
@@ -768,11 +818,22 @@ export const BattlefieldView: React.FC<BattlefieldViewProps> = ({
       const prev = touchStateRef.current;
       if (prev.mode === 'PINCH' && prev.pinchDist > 10) {
         const scale = dist / prev.pinchDist;
+        const midX = (t0.clientX + t1.clientX) / 2 - rect.left;
+        const midY = (t0.clientY + t1.clientY) / 2 - rect.top;
+        const vw = viewportRef.current.w;
+        const vh = viewportRef.current.h;
+        const worldMidX = (midX - vw / 2) / cam.zoom + cam.x;
+        const worldMidY = (midY - vh / 2) / cam.zoom + cam.y;
+        const temp = clampCamToBounds({ ...cam, zoom: cam.zoom * scale }, st, vw, vh);
         const clamped = clampCamToBounds(
-          { ...cam, zoom: cam.zoom * scale },
+          {
+            x: worldMidX - (midX - vw / 2) / temp.zoom,
+            y: worldMidY - (midY - vh / 2) / temp.zoom,
+            zoom: temp.zoom,
+          },
           st,
-          viewportRef.current.w,
-          viewportRef.current.h
+          vw,
+          vh
         );
         cam.x = clamped.x;
         cam.y = clamped.y;
@@ -948,12 +1009,30 @@ export const BattlefieldView: React.FC<BattlefieldViewProps> = ({
   };
 
   const handleWheel = (e: React.WheelEvent<HTMLCanvasElement>) => {
-    const factor = e.deltaY > 0 ? 0.9 : 1.1;
-    camTargetRef.current = clampCamToBounds(
-      { ...camTargetRef.current, zoom: camTargetRef.current.zoom * factor },
+    const rect = e.currentTarget.getBoundingClientRect();
+    const sx = e.clientX - rect.left;
+    const sy = e.clientY - rect.top;
+    const vw = viewportRef.current.w;
+    const vh = viewportRef.current.h;
+    const cur = camTargetRef.current;
+    const worldBeforeX = (sx - vw / 2) / cur.zoom + cur.x;
+    const worldBeforeY = (sy - vh / 2) / cur.zoom + cur.y;
+    const factor = e.deltaY > 0 ? 0.9 : 1.11;
+    const nextZoomed = clampCamToBounds(
+      { ...cur, zoom: cur.zoom * factor },
       stateRef.current,
-      viewportRef.current.w,
-      viewportRef.current.h
+      vw,
+      vh
+    );
+    camTargetRef.current = clampCamToBounds(
+      {
+        x: worldBeforeX - (sx - vw / 2) / nextZoomed.zoom,
+        y: worldBeforeY - (sy - vh / 2) / nextZoomed.zoom,
+        zoom: nextZoomed.zoom,
+      },
+      stateRef.current,
+      vw,
+      vh
     );
     setUiTick((t) => t + 1);
   };
@@ -1102,6 +1181,9 @@ export const BattlefieldView: React.FC<BattlefieldViewProps> = ({
           onMouseDown={handleMouseDown}
           onMouseMove={handleMouseMove}
           onMouseUp={handleMouseUp}
+          onMouseLeave={() => {
+            mouseScreenRef.current = null;
+          }}
           onContextMenu={handleContextMenu}
           onTouchStart={handleTouchStart}
           onTouchMove={handleTouchMove}

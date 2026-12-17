@@ -119,6 +119,14 @@ export function pointInOrientedRect(
   return Math.abs(lx) <= w * 0.5 && Math.abs(ly) <= h * 0.5;
 }
 
+function pushDecal(state: BattleState, decal: BattleState['decals'][number]) {
+  state.decals.push(decal);
+  if (state.decals.length > 960) {
+    const firstTrackIdx = state.decals.findIndex((d) => d.kind === 'TRACK');
+    state.decals.splice(firstTrackIdx >= 0 ? firstTrackIdx : 0, 1);
+  }
+}
+
 export function isPointInWaterAndBridge(
   state: BattleState,
   x: number,
@@ -1275,17 +1283,19 @@ function applyDamageToSquad(
           : target.type === 'IFV' || target.type === 'AA_TANK' || target.type === 'STRYKER' || target.type === 'AMPHIB_APC'
           ? 0.06
           : 0.12;
-      // Armor deflection sparks
-      for (let i = 0; i < 3; i++) {
-        const a = Math.random() * Math.PI * 2;
+      // Armor deflection sparks flying away along incoming vector
+      for (let i = 0; i < 5; i++) {
+        const a = incomingAngle + (Math.random() - 0.5) * 1.9;
+        const spd = 65 + Math.random() * 55;
         state.impacts.push({
           id: `imp_${state.nextEntityId++}`,
-          x: target.x + (Math.random() - 0.5) * 14,
-          y: target.y + (Math.random() - 0.5) * 14,
-          vx: Math.cos(a) * 65,
-          vy: Math.sin(a) * 65,
+          x: target.x + Math.cos(incomingAngle) * 10 + (Math.random() - 0.5) * 8,
+          y: target.y + Math.sin(incomingAngle) * 10 + (Math.random() - 0.5) * 8,
+          vx: Math.cos(a) * spd,
+          vy: Math.sin(a) * spd,
           age: 0,
-          maxAge: 0.24,
+          maxAge: 0.22 + Math.random() * 0.1,
+          size: 1.0 + Math.random() * 0.5,
           kind: 'SPARK',
         });
       }
@@ -1294,6 +1304,23 @@ function applyDamageToSquad(
       }
     } else {
       damage *= armorPen;
+      if (isPointVisibleToFriendly(state, target.x, target.y)) {
+        for (let i = 0; i < 3; i++) {
+          const a = incomingAngle + Math.PI + (Math.random() - 0.5) * 1.4;
+          const spd = 45 + Math.random() * 45;
+          state.impacts.push({
+            id: `imp_${state.nextEntityId++}`,
+            x: target.x + Math.cos(incomingAngle) * 8,
+            y: target.y + Math.sin(incomingAngle) * 8,
+            vx: Math.cos(a) * spd,
+            vy: Math.sin(a) * spd,
+            age: 0,
+            maxAge: 0.26,
+            size: 1.2,
+            kind: 'SPARK',
+          });
+        }
+      }
     }
   }
   if (isFlanked) {
@@ -1412,14 +1439,13 @@ function applyDamageToSquad(
           maxAge: 0.7,
           kind: 'VEHICLE',
         });
-        state.decals.push({
+        pushDecal(state, {
           id: `dec_${state.nextEntityId++}`,
           x: target.x,
           y: target.y,
           radius: 26,
           kind: 'SCORCH',
         });
-        if (state.decals.length > 90) state.decals.shift();
         tacticalAudio.playExplosion();
       }
     }
@@ -1819,22 +1845,75 @@ export function stepSimulation(state: BattleState, rawDt: number) {
           if (b.faction === 'FRIENDLY' || isPointVisibleToFriendly(state, bx, by)) {
             if (isHowitzer) {
               tacticalAudio.playHowitzer();
-              for (let si = 0; si < 3; si++) {
+              for (let si = 0; si < 4; si++) {
+                const sidePort = si >= 2 ? (si === 2 ? -1.3 : 1.3) : 0;
+                const sAng = ang + sidePort + (Math.random() - 0.5) * 0.35;
+                const sSpd = si >= 2 ? 32 + Math.random() * 14 : 20 + si * 9;
                 state.impacts.push({
                   id: `imp_${state.nextEntityId++}`,
-                  x: bx + Math.cos(ang) * 28,
-                  y: by + Math.sin(ang) * 28,
-                  vx: Math.cos(ang) * (18 + si * 8) + (Math.random() - 0.5) * 12,
-                  vy: Math.sin(ang) * (18 + si * 8) - 10 + (Math.random() - 0.5) * 12,
+                  x: bx + Math.cos(ang) * 32,
+                  y: by + Math.sin(ang) * 32,
+                  vx: Math.cos(sAng) * sSpd + (Math.random() - 0.5) * 10,
+                  vy: Math.sin(sAng) * sSpd - 10 + (Math.random() - 0.5) * 10,
                   age: 0,
-                  maxAge: 0.72,
+                  maxAge: 0.95 + si * 0.12,
+                  size: 1.25 + si * 0.18,
+                  rot: Math.random() * Math.PI * 2,
                   kind: 'SMOKE_WISP',
                 });
               }
             } else if (b.kind === 'AA_EMPLACEMENT') {
               tacticalAudio.playCram();
+              const ejectAng = ang + Math.PI / 2 + (Math.random() - 0.5) * 0.4;
+              state.impacts.push({
+                id: `imp_${state.nextEntityId++}`,
+                x: bx + Math.cos(ang) * 6,
+                y: by + Math.sin(ang) * 6,
+                vx: Math.cos(ejectAng) * (24 + Math.random() * 14),
+                vy: Math.sin(ejectAng) * (24 + Math.random() * 14),
+                age: 0,
+                maxAge: 0.32,
+                size: 1.25,
+                rot: Math.random() * Math.PI * 2,
+                kind: 'CASING',
+              });
+              state.impacts.push({
+                id: `imp_${state.nextEntityId++}`,
+                x: bx + Math.cos(ang) * 28,
+                y: by + Math.sin(ang) * 28,
+                vx: Math.cos(ang) * 18 + (Math.random() - 0.5) * 10,
+                vy: Math.sin(ang) * 18 - 8 + (Math.random() - 0.5) * 10,
+                age: 0,
+                maxAge: 0.56,
+                size: 0.85,
+                kind: 'SMOKE_WISP',
+              });
             } else {
               tacticalAudio.playHmg();
+              const ejectAng = ang + Math.PI / 2 + (Math.random() - 0.5) * 0.4;
+              state.impacts.push({
+                id: `imp_${state.nextEntityId++}`,
+                x: bx + Math.cos(ang) * 4,
+                y: by + Math.sin(ang) * 4,
+                vx: Math.cos(ejectAng) * (20 + Math.random() * 12),
+                vy: Math.sin(ejectAng) * (20 + Math.random() * 12),
+                age: 0,
+                maxAge: 0.32,
+                size: 1.05,
+                rot: Math.random() * Math.PI * 2,
+                kind: 'CASING',
+              });
+              state.impacts.push({
+                id: `imp_${state.nextEntityId++}`,
+                x: bx + Math.cos(ang) * 24,
+                y: by + Math.sin(ang) * 24,
+                vx: Math.cos(ang) * 14 + (Math.random() - 0.5) * 8,
+                vy: Math.sin(ang) * 14 - 6 + (Math.random() - 0.5) * 8,
+                age: 0,
+                maxAge: 0.52,
+                size: 0.78,
+                kind: 'SMOKE_WISP',
+              });
             }
           }
         }
@@ -1895,10 +1974,21 @@ export function stepSimulation(state: BattleState, rawDt: number) {
   });
   state.impacts = state.impacts.filter((imp) => {
     imp.age += dt;
+    if (imp.kind === 'SMOKE_WISP') {
+      imp.vx += 9 * dt;
+      imp.vy -= 4.5 * dt;
+    }
     imp.x += imp.vx * dt;
     imp.y += imp.vy * dt;
+    const baseDrag = imp.kind === 'SMOKE_WISP' || imp.kind === 'DUST' ? 0.96 : 0.92;
+    const drag = Math.pow(baseDrag, dt * 60);
+    imp.vx *= drag;
+    imp.vy *= drag;
     return imp.age < imp.maxAge;
   });
+  if (state.impacts.length > 480) {
+    state.impacts.splice(0, state.impacts.length - 480);
+  }
   state.acoustics = state.acoustics.filter((ac) => {
     ac.age += dt;
     return ac.age < ac.maxAge;
@@ -2443,19 +2533,30 @@ export function stepSimulation(state: BattleState, rawDt: number) {
           const turnDiff = normalizeAngle(targetHullAngle - sq.facing);
           const turnRate = (def.isAircraft ? 4.4 : 3.2) * dt;
           sq.facing = normalizeAngle(sq.facing + clamp(turnDiff, -turnRate, turnRate));
+          const targetRoll = clamp(turnDiff * (def.isAircraft ? 0.38 : 0.08), -0.34, 0.34);
+          sq.rollTilt = (sq.rollTilt ?? 0) + (targetRoll - (sq.rollTilt ?? 0)) * Math.min(1, dt * 7.5);
           sq.trackPhase += stepDist;
-          if (!def.isAircraft && !curWater.inWater && Math.random() < dt * 12) {
-            state.decals.push({
+          sq.trackDist = (sq.trackDist ?? 0) + stepDist;
+          if (!def.isAircraft && !curWater.inWater && sq.trackDist >= 10) {
+            sq.trackDist -= 10;
+            const trackRadius =
+              sq.type === 'TANK' || sq.type === 'SPG'
+                ? 15
+                : sq.type === 'IFV' || sq.type === 'AA_TANK' || sq.type === 'AMPHIB_APC'
+                ? 13
+                : sq.type === 'STRYKER' || sq.type === 'MLRS'
+                ? 12
+                : 9;
+            pushDecal(state, {
               id: `dec_${state.nextEntityId++}`,
               x: sq.x,
               y: sq.y,
-              radius: sq.type === 'TANK' || sq.type === 'IFV' || sq.type === 'SPG' || sq.type === 'AA_TANK' || sq.type === 'STRYKER' || sq.type === 'AMPHIB_APC' ? 14 : 10,
+              radius: trackRadius,
               rotation: sq.facing,
               kind: 'TRACK',
             });
-            if (state.decals.length > 180) state.decals.shift();
           }
-          if ((curWater.isFord || isSwimming || Math.random() < dt * 14) && (sq.faction === 'FRIENDLY' || isPointVisibleToFriendly(state, sq.x, sq.y))) {
+          if ((curWater.isFord || isSwimming || Math.random() < dt * 16) && (sq.faction === 'FRIENDLY' || isPointVisibleToFriendly(state, sq.x, sq.y))) {
             state.impacts.push({
               id: `imp_${state.nextEntityId++}`,
               x: sq.x - Math.cos(sq.facing) * (def.isAircraft ? 6 : 16) + (Math.random() - 0.5) * 12,
@@ -2464,6 +2565,7 @@ export function stepSimulation(state: BattleState, rawDt: number) {
               vy: (Math.random() - 0.5) * (def.isAircraft ? 26 : 16),
               age: 0,
               maxAge: isSwimming || curWater.isFord ? 0.65 : 0.55,
+              size: isSwimming || curWater.isFord ? 1.15 : 0.85,
               kind: isSwimming || curWater.isFord ? 'WATER_SPLASH' : 'DUST',
             });
           }
@@ -2489,6 +2591,7 @@ export function stepSimulation(state: BattleState, rawDt: number) {
       // Smoothly decelerate to stop when stationary
       sq.currentSpeed = Math.max(0, sq.currentSpeed - 320 * dt);
       sq.pitchTilt *= Math.max(0, 1 - dt * 10);
+      sq.rollTilt = (sq.rollTilt ?? 0) * Math.max(0, 1 - dt * 7);
       // Recover stamina when stationary / in cover
       if (!def.isVehicle) {
         sq.stamina = Math.min(100, sq.stamina + (sq.coverLevel !== 'NONE' ? 14 : 10) * dt);
@@ -2726,6 +2829,9 @@ export function stepSimulation(state: BattleState, rawDt: number) {
           });
 
           const muzzleDir = def.isVehicle ? sq.turretFacing : sq.facing;
+          if (projKind === 'TANK_SHELL' || projKind === 'HOWITZER_155') {
+            sq.pitchTilt = clamp(sq.pitchTilt - 0.045, -0.06, 0.06);
+          }
           if (sq.faction === 'FRIENDLY' || isPointVisibleToFriendly(state, sol.x, sol.y)) {
             if (
               projKind === 'BULLET' ||
@@ -2734,17 +2840,36 @@ export function stepSimulation(state: BattleState, rawDt: number) {
               projKind === 'AUTOCANNON' ||
               projKind === 'SHOTGUN'
             ) {
-              const ejectAng = muzzleDir + Math.PI / 2 + (Math.random() - 0.5) * 0.4;
+              const ejectAng = muzzleDir + Math.PI / 2 + (Math.random() - 0.5) * 0.45;
               state.impacts.push({
                 id: `imp_${state.nextEntityId++}`,
                 x: sol.x + Math.cos(muzzleDir) * 3,
                 y: sol.y + Math.sin(muzzleDir) * 3,
-                vx: Math.cos(ejectAng) * (18 + Math.random() * 14),
-                vy: Math.sin(ejectAng) * (18 + Math.random() * 14),
+                vx: Math.cos(ejectAng) * (22 + Math.random() * 16),
+                vy: Math.sin(ejectAng) * (22 + Math.random() * 16),
                 age: 0,
-                maxAge: 0.28,
+                maxAge: 0.34,
+                size: projKind === 'AUTOCANNON' ? 1.4 : 1.0,
+                rot: Math.random() * Math.PI * 2,
                 kind: 'CASING',
               });
+            }
+            // Discarding sabot petals separating forward & laterally when firing APFSDS 120mm/105mm rounds
+            if (projKind === 'TANK_SHELL') {
+              for (const side of [-1, 1]) {
+                const pAng = muzzleDir + side * (0.28 + Math.random() * 0.14);
+                state.impacts.push({
+                  id: `imp_${state.nextEntityId++}`,
+                  x: sol.x + Math.cos(muzzleDir) * 38,
+                  y: sol.y + Math.sin(muzzleDir) * 38,
+                  vx: Math.cos(pAng) * 145,
+                  vy: Math.sin(pAng) * 145,
+                  age: 0,
+                  maxAge: 0.24,
+                  size: 1.35,
+                  kind: 'SPARK',
+                });
+              }
             }
             if (
               projKind === 'TRACER_MG' ||
@@ -2760,13 +2885,12 @@ export function stepSimulation(state: BattleState, rawDt: number) {
               projKind === 'SNIPER' ||
               projKind === 'SHOTGUN'
             ) {
-              const smokeCount =
+              const isHeavyBlast =
                 projKind === 'TANK_SHELL' ||
                 projKind === 'MLRS_ROCKET' ||
                 projKind === 'HOWITZER_155' ||
-                projKind === 'JAVELIN'
-                  ? 3
-                  : 1;
+                projKind === 'JAVELIN';
+              const smokeCount = isHeavyBlast ? 4 : 1;
               const muzzleDist =
                 projKind === 'TANK_SHELL' || projKind === 'HOWITZER_155'
                   ? 38
@@ -2774,14 +2898,18 @@ export function stepSimulation(state: BattleState, rawDt: number) {
                   ? 25
                   : 10;
               for (let si = 0; si < smokeCount; si++) {
+                const sidePort = isHeavyBlast && si >= 2 ? (si === 2 ? -1.35 : 1.35) : 0;
+                const sAng = muzzleDir + sidePort + (Math.random() - 0.5) * 0.3;
+                const sSpd = isHeavyBlast && si >= 2 ? 36 + Math.random() * 14 : 18 + si * 9;
                 state.impacts.push({
                   id: `imp_${state.nextEntityId++}`,
                   x: sol.x + Math.cos(muzzleDir) * muzzleDist,
                   y: sol.y + Math.sin(muzzleDir) * muzzleDist,
-                  vx: Math.cos(muzzleDir) * (18 + si * 9) + (Math.random() - 0.5) * 14,
-                  vy: Math.sin(muzzleDir) * (18 + si * 9) - 8 + (Math.random() - 0.5) * 14,
+                  vx: Math.cos(sAng) * sSpd + (Math.random() - 0.5) * 10,
+                  vy: Math.sin(sAng) * sSpd - 8 + (Math.random() - 0.5) * 10,
                   age: 0,
-                  maxAge: projKind === 'TANK_SHELL' || projKind === 'MLRS_ROCKET' || projKind === 'HOWITZER_155' ? 0.78 : 0.48,
+                  maxAge: isHeavyBlast ? 1.35 : 0.62,
+                  size: isHeavyBlast ? 1.35 : 0.88,
                   kind: 'SMOKE_WISP',
                 });
               }
@@ -2857,26 +2985,53 @@ export function stepSimulation(state: BattleState, rawDt: number) {
     p.y += p.vy * dt;
     p.progress += step;
 
-    // Continuous smoke contrail puffs behind rocket/missile ordnance
+    // Continuous smoke contrail puffs & exhaust sparks behind rocket/missile/artillery ordnance
+    const isRocketOrd =
+      p.kind === 'JAVELIN' || p.kind === 'HELLFIRE' || p.kind === 'MLRS_ROCKET' || p.kind === 'ROCKET';
+    const isArtilleryTrail = p.kind === 'HOWITZER_155' || p.kind === 'MORTAR_HE';
     if (
-      (p.kind === 'JAVELIN' || p.kind === 'HELLFIRE' || p.kind === 'MLRS_ROCKET' || p.kind === 'ROCKET') &&
-      Math.random() < dt * 28 &&
+      (isRocketOrd || isArtilleryTrail) &&
+      Math.random() < dt * (isRocketOrd ? 38 : 16) &&
       (p.faction === 'FRIENDLY' || isPointVisibleToFriendly(state, p.x, p.y))
     ) {
       const tArcTrail = Math.min(1, p.progress / p.totalDist);
       const arcH =
-        p.kind === 'JAVELIN' ? 74 : p.kind === 'MLRS_ROCKET' ? 68 : 0;
+        p.kind === 'JAVELIN'
+          ? 84
+          : p.kind === 'MLRS_ROCKET'
+          ? 74
+          : p.kind === 'HOWITZER_155'
+          ? 68
+          : p.kind === 'MORTAR_HE'
+          ? 46
+          : 0;
       const trailY = p.y - Math.sin(tArcTrail * Math.PI) * arcH;
+      const nx = p.vx / p.speed;
+      const ny = p.vy / p.speed;
       state.impacts.push({
         id: `imp_${state.nextEntityId++}`,
-        x: p.x - (p.vx / p.speed) * 6 + (Math.random() - 0.5) * 3,
-        y: trailY - (p.vy / p.speed) * 6 + (Math.random() - 0.5) * 3,
-        vx: -(p.vx / p.speed) * 12 + (Math.random() - 0.5) * 8,
-        vy: -(p.vy / p.speed) * 12 - 6 + (Math.random() - 0.5) * 8,
+        x: p.x - nx * 7 + (Math.random() - 0.5) * 3,
+        y: trailY - ny * 7 + (Math.random() - 0.5) * 3,
+        vx: -nx * 14 + (Math.random() - 0.5) * 9,
+        vy: -ny * 14 - 7 + (Math.random() - 0.5) * 9,
         age: 0,
-        maxAge: 0.52,
+        maxAge: isRocketOrd ? 0.62 : 0.34,
+        size: p.kind === 'MLRS_ROCKET' ? 1.15 : isRocketOrd ? 0.9 : 0.55,
         kind: 'SMOKE_WISP',
       });
+      if (isRocketOrd && Math.random() < 0.45) {
+        state.impacts.push({
+          id: `imp_${state.nextEntityId++}`,
+          x: p.x - nx * 9,
+          y: trailY - ny * 9,
+          vx: -nx * 38 + (Math.random() - 0.5) * 18,
+          vy: -ny * 38 + (Math.random() - 0.5) * 18,
+          age: 0,
+          maxAge: 0.16,
+          size: 0.85,
+          kind: 'SPARK',
+        });
+      }
     }
 
     // Ballistic collision with solid intact buildings mid-flight for direct-fire ground rounds
@@ -2937,20 +3092,20 @@ export function stepSimulation(state: BattleState, rawDt: number) {
           kind: p.kind === 'FRAG' || p.kind === 'GRENADE_40MM' ? 'FRAG' : 'HE',
         });
         if (!inDeepWater) {
-          state.decals.push({
+          pushDecal(state, {
             id: `dec_${state.nextEntityId++}`,
             x: p.targetX,
             y: p.targetY,
             radius: Math.min(28, p.splashRadius * 0.42),
             kind: 'CRATER',
           });
-          if (state.decals.length > 180) state.decals.shift();
         }
 
         if (isPointVisibleToFriendly(state, p.targetX, p.targetY)) {
-          for (let di = 0; di < 8; di++) {
+          const burstCount = p.splashRadius >= 50 ? 13 : 9;
+          for (let di = 0; di < burstCount; di++) {
             const da = Math.random() * Math.PI * 2;
-            const dv = 45 + Math.random() * 75;
+            const dv = 48 + Math.random() * (p.splashRadius >= 50 ? 95 : 70);
             state.impacts.push({
               id: `imp_${state.nextEntityId++}`,
               x: p.targetX,
@@ -2958,21 +3113,26 @@ export function stepSimulation(state: BattleState, rawDt: number) {
               vx: Math.cos(da) * dv,
               vy: Math.sin(da) * dv,
               age: 0,
-              maxAge: inDeepWater ? 0.64 : 0.48,
-              kind: inDeepWater ? 'WATER_SPLASH' : di % 3 === 0 ? 'SPARK' : 'DEBRIS',
+              maxAge: inDeepWater ? 0.68 : 0.45 + Math.random() * 0.22,
+              size: 0.8 + Math.random() * 0.75,
+              rot: Math.random() * Math.PI * 2,
+              kind: inDeepWater ? 'WATER_SPLASH' : di % 3 === 0 ? 'SPARK' : di % 4 === 1 ? 'DUST' : 'DEBRIS',
             });
           }
           if (!inDeepWater) {
-            state.impacts.push({
-              id: `imp_${state.nextEntityId++}`,
-              x: p.targetX,
-              y: p.targetY,
-              vx: (Math.random() - 0.5) * 14,
-              vy: -12,
-              age: 0,
-              maxAge: 0.85,
-              kind: 'SMOKE_WISP',
-            });
+            for (let si = 0; si < 2; si++) {
+              state.impacts.push({
+                id: `imp_${state.nextEntityId++}`,
+                x: p.targetX + (Math.random() - 0.5) * 10,
+                y: p.targetY + (Math.random() - 0.5) * 10,
+                vx: (Math.random() - 0.5) * 18,
+                vy: -12 - Math.random() * 10,
+                age: 0,
+                maxAge: 0.92 + si * 0.2,
+                size: 1.2 + si * 0.35,
+                kind: 'SMOKE_WISP',
+              });
+            }
           }
         }
 

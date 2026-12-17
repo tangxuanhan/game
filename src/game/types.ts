@@ -235,8 +235,10 @@ export interface Squad {
   lastHitTime: number;
   recoilTimer: number;
   trackPhase: number;
+  trackDist?: number;
   currentSpeed: number;
   pitchTilt: number;
+  rollTilt?: number;
   kills: number;
   veterancy: number;
 }
@@ -400,6 +402,8 @@ export interface ImpactFx {
   vy: number;
   age: number;
   maxAge: number;
+  size?: number;
+  rot?: number;
   kind: 'DUST' | 'SPARK' | 'BLOOD' | 'SMOKE_WISP' | 'CASING' | 'DEBRIS' | 'WATER_SPLASH';
 }
 
